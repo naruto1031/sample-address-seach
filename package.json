@@ -1,0 +1,27 @@
+{
+  "name": "jp-postcode-search",
+  "version": "1.0.0",
+  "description": "日本の郵便番号検索サービス",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc",
+    "start": "node dist/server.js",
+    "build-db": "tsx src/scripts/build-database.ts",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "hono": "^4",
+    "@hono/node-server": "^1",
+    "better-sqlite3": "^11",
+    "papaparse": "^5"
+  },
+  "devDependencies": {
+    "typescript": "^5",
+    "@types/better-sqlite3": "^7",
+    "@types/papaparse": "^5",
+    "tsx": "^4",
+    "vitest": "^3"
+  }
+}

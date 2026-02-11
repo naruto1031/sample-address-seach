@@ -1,0 +1,400 @@
+openapi: 3.1.0
+info:
+  title: 日本の郵便番号検索サービス
+  description: |
+    日本の郵便番号情報（郵便番号・住所・住所の読み）を読み取り専用で提供するサービス。
+    郵便番号の前方一致検索、住所の全文検索、住所の読みの全文検索をサポートする。
+    人間向けにはHTMLページ（Hono JSX + htmx）を、システム連携向けにはJSON APIを提供する。
+  version: 1.0.0
+  license:
+    name: MIT
+
+servers:
+  - url: http://localhost:3000
+    description: ローカル開発サーバー
+
+paths:
+  /:
+    get:
+      operationId: getSearchPage
+      summary: 検索ページ（HTML）
+      description: |
+        郵便番号検索のWeb UIを返す。検索フォーム（タブ切替: 郵便番号/住所/読み）と
+        結果一覧を含む単一ページ。htmxにより、フォーム入力時にページ遷移なしで
+        結果が更新される。
+      tags:
+        - pages
+      responses:
+        "200":
+          description: 検索ページのHTML
+          content:
+            text/html:
+              schema:
+                type: string
+
+  /search:
+    get:
+      operationId: getSearchResults
+      summary: 検索結果のHTML断片（htmx用）
+      description: |
+        htmxから呼び出されるエンドポイント。検索条件に基づいて結果一覧の
+        HTML断片のみを返す。ページ全体ではなく、結果部分（#results）の
+        差し替え用コンテンツのみ。検索種別はtypeパラメータで指定する。
+      tags:
+        - pages
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: 検索文字列
+          schema:
+            type: string
+        - name: type
+          in: query
+          required: false
+          description: |
+            検索種別。デフォルトは postal-code。
+            - postal-code: 郵便番号の前方一致
+            - address: 住所の全文検索
+            - address-reading: 住所の読みの全文検索
+          schema:
+            type: string
+            enum: ["postal-code", "address", "address-reading"]
+            default: "postal-code"
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/OffsetParam"
+      responses:
+        "200":
+          description: 検索結果のHTML断片
+          content:
+            text/html:
+              schema:
+                type: string
+        "400":
+          description: 入力不正時のHTML断片（エラーメッセージを含む）
+          content:
+            text/html:
+              schema:
+                type: string
+
+  /api/search/postal-code:
+    get:
+      operationId: searchByPostalCode
+      summary: 郵便番号の前方一致検索
+      description: |
+        郵便番号の先頭1〜7桁を指定して、一致する郵便番号情報の一覧を取得する。
+        入力にハイフンや空白が含まれる場合は自動的に除去される（FR-007）。
+      tags:
+        - search
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: 郵便番号の先頭部分（1〜7桁の数字。ハイフン・空白は自動除去）
+          schema:
+            type: string
+            pattern: "^[\\d\\-\\s]{1,8}$"
+            examples:
+              - "100"
+              - "1000001"
+              - "100-0001"
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/OffsetParam"
+      responses:
+        "200":
+          description: 検索結果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchResponse"
+              examples:
+                prefix3:
+                  summary: 先頭3桁で検索
+                  value:
+                    results:
+                      - postalCode: "1000001"
+                        address:
+                          prefecture: "東京都"
+                          city: "千代田区"
+                          town: "千代田"
+                        addressReading:
+                          prefecture: "トウキョウト"
+                          city: "チヨダク"
+                          town: "チヨダ"
+                    total: 25
+                    limit: 20
+                    offset: 0
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /api/search/address:
+    get:
+      operationId: searchByAddress
+      summary: 住所（漢字表記）の全文検索
+      description: |
+        住所の一部または全部を指定して、該当する郵便番号情報の一覧を取得する。
+        都道府県名・市区町村名・町域名のいずれかに入力文字列が含まれる候補を返す。
+      tags:
+        - search
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: 住所の検索文字列（1文字以上）
+          schema:
+            type: string
+            minLength: 1
+            examples:
+              - "東京都 千代田区"
+              - "永田町"
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/OffsetParam"
+      responses:
+        "200":
+          description: 検索結果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchResponse"
+              examples:
+                addressSearch:
+                  summary: 住所で検索
+                  value:
+                    results:
+                      - postalCode: "1000014"
+                        address:
+                          prefecture: "東京都"
+                          city: "千代田区"
+                          town: "永田町"
+                        addressReading:
+                          prefecture: "トウキョウト"
+                          city: "チヨダク"
+                          town: "ナガタチョウ"
+                    total: 1
+                    limit: 20
+                    offset: 0
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /api/search/address-reading:
+    get:
+      operationId: searchByAddressReading
+      summary: 住所の読みの全文検索
+      description: |
+        住所の読み（ひらがな/カタカナ）を指定して、該当する郵便番号情報の一覧を取得する。
+        入力はカタカナに正規化されて検索される。ひらがな入力も自動的にカタカナに変換される。
+      tags:
+        - search
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: 住所の読みの検索文字列（1文字以上。ひらがな/カタカナいずれも可）
+          schema:
+            type: string
+            minLength: 1
+            examples:
+              - "トウキョウト チヨダク"
+              - "ながたちょう"
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/OffsetParam"
+      responses:
+        "200":
+          description: 検索結果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /api/health:
+    get:
+      operationId: healthCheck
+      summary: ヘルスチェック
+      description: サーバーの稼働状況とデータベースの状態を確認する。
+      tags:
+        - system
+      responses:
+        "200":
+          description: サーバー正常稼働
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+
+components:
+  schemas:
+    PostalCodeEntry:
+      type: object
+      description: 1件の郵便番号情報（FR-001, FR-005）
+      required:
+        - postalCode
+        - address
+        - addressReading
+      properties:
+        postalCode:
+          type: string
+          description: 7桁の郵便番号（ハイフンなし）
+          pattern: "^\\d{7}$"
+          example: "1000001"
+        address:
+          $ref: "#/components/schemas/Address"
+        addressReading:
+          $ref: "#/components/schemas/AddressReading"
+
+    Address:
+      type: object
+      description: 住所（漢字表記）
+      required:
+        - prefecture
+        - city
+        - town
+      properties:
+        prefecture:
+          type: string
+          description: 都道府県名
+          example: "東京都"
+        city:
+          type: string
+          description: 市区町村名
+          example: "千代田区"
+        town:
+          type: string
+          description: 町域名
+          example: "千代田"
+
+    AddressReading:
+      type: object
+      description: 住所の読み（全角カタカナ）
+      required:
+        - prefecture
+        - city
+        - town
+      properties:
+        prefecture:
+          type: string
+          description: 都道府県名の読み
+          example: "トウキョウト"
+        city:
+          type: string
+          description: 市区町村名の読み
+          example: "チヨダク"
+        town:
+          type: string
+          description: 町域名の読み
+          example: "チヨダ"
+
+    SearchResponse:
+      type: object
+      description: 検索結果のレスポンス
+      required:
+        - results
+        - total
+        - limit
+        - offset
+      properties:
+        results:
+          type: array
+          description: 検索結果の郵便番号情報の配列
+          items:
+            $ref: "#/components/schemas/PostalCodeEntry"
+        total:
+          type: integer
+          description: 検索条件に一致する全件数（ページング前）
+          minimum: 0
+          example: 25
+        limit:
+          type: integer
+          description: 1ページあたりの最大件数
+          minimum: 1
+          maximum: 100
+          example: 20
+        offset:
+          type: integer
+          description: 現在のオフセット（0始まり）
+          minimum: 0
+          example: 0
+
+    ErrorResponse:
+      type: object
+      description: エラーレスポンス
+      required:
+        - error
+        - message
+      properties:
+        error:
+          type: string
+          description: エラーコード
+          example: "INVALID_QUERY"
+        message:
+          type: string
+          description: 利用者が次の行動を判断できるエラーメッセージ（FR-008）
+          example: "郵便番号は1〜7桁の数字で入力してください"
+
+    HealthResponse:
+      type: object
+      required:
+        - status
+        - database
+      properties:
+        status:
+          type: string
+          enum: ["ok", "degraded"]
+          example: "ok"
+        database:
+          type: object
+          required:
+            - connected
+            - recordCount
+          properties:
+            connected:
+              type: boolean
+              example: true
+            recordCount:
+              type: integer
+              description: postal_codes テーブルの総レコード数
+              example: 124370
+
+  parameters:
+    LimitParam:
+      name: limit
+      in: query
+      required: false
+      description: |
+        1ページあたりの最大件数（デフォルト: 20, 最大: 100）。
+        候補が多すぎる場合の絞り込み手段（Edge Case対応）。
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+    OffsetParam:
+      name: offset
+      in: query
+      required: false
+      description: 検索結果のオフセット（0始まり、デフォルト: 0）
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+
+  responses:
+    BadRequest:
+      description: リクエストパラメータ不正
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          examples:
+            invalidPostalCode:
+              summary: 郵便番号形式不正
+              value:
+                error: "INVALID_QUERY"
+                message: "郵便番号は1〜7桁の数字で入力してください。ハイフンや空白は自動的に除去されます。"
+            emptyQuery:
+              summary: 検索文字列が空
+              value:
+                error: "EMPTY_QUERY"
+                message: "検索文字列を1文字以上入力してください。"
